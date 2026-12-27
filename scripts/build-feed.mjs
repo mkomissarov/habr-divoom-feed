@@ -2,9 +2,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const FEED_URL = "https://habr.com/ru/rss/articles/?fl=ru";
-const ITEM_COUNT = 4;
-const MAX_HEADLINE_CHARS = 84;
+const HABR_FEED_URL = "https://habr.com/ru/rss/articles/?fl=ru";
+const VC_FEED_URL = "https://vc.ru/rss/all";
+const PER_SOURCE = 4;
+const MAX_HEADLINE_CHARS = 140;
+const SEPARATOR = "     ◆     ";
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
 function decodeXml(value) {
@@ -35,36 +37,55 @@ function extractItemTitles(xml) {
     if (!titleMatch) continue;
     const title = decodeXml(titleMatch[1]);
     if (title) titles.push(clipHeadline(title));
-    if (titles.length >= ITEM_COUNT) break;
+    if (titles.length >= PER_SOURCE) break;
   }
   return titles;
 }
 
-async function main() {
-  const response = await fetch(FEED_URL, {
+async function fetchTitles(url, label) {
+  const response = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; habr-divoom-feed/1.0)",
+      "User-Agent": "Mozilla/5.0 (compatible; habr-divoom-feed/1.1)",
       Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
     }
   });
   if (!response.ok) {
-    throw new Error(`Habr RSS HTTP ${response.status}`);
+    throw new Error(`${label} RSS HTTP ${response.status}`);
   }
-  const xml = await response.text();
-  const titles = extractItemTitles(xml);
+  const titles = extractItemTitles(await response.text());
   if (titles.length === 0) {
-    throw new Error("Habr RSS contained no article titles");
+    throw new Error(`${label} RSS contained no article titles`);
   }
-  while (titles.length < ITEM_COUNT) {
-    titles.push("—");
+  return titles;
+}
+
+function interleave(habrTitles, vcTitles) {
+  const mixed = [];
+  const count = Math.max(habrTitles.length, vcTitles.length);
+  for (let i = 0; i < count; i += 1) {
+    if (habrTitles[i]) mixed.push({ source: "habr", title: habrTitles[i] });
+    if (vcTitles[i]) mixed.push({ source: "vc", title: vcTitles[i] });
   }
+  return mixed;
+}
+
+async function main() {
+  const [habrTitles, vcTitles] = await Promise.all([
+    fetchTitles(HABR_FEED_URL, "Habr"),
+    fetchTitles(VC_FEED_URL, "vc.ru")
+  ]);
+  const mixed = interleave(habrTitles, vcTitles);
+  const ticker = mixed.map((item) => item.title).join(SEPARATOR);
 
   const payload = {
-    AppName: "Хабр",
-    DispData: titles.map((title, index) => ({
-      AppTitle: String(index + 1),
-      AppData: title
-    }))
+    AppName: "Хабр · vc.ru",
+    DispData: [
+      { AppTitle: "ticker", AppData: ticker },
+      ...mixed.map((item, index) => ({
+        AppTitle: `${item.source}-${index + 1}`,
+        AppData: item.title
+      }))
+    ]
   };
 
   await mkdir(OUT_DIR, { recursive: true });
@@ -76,10 +97,10 @@ async function main() {
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <title>Хабр для TimesFrame</title>
+    <title>Хабр и vc.ru для TimesFrame</title>
   </head>
   <body>
-    <h1>Хабр для TimesFrame</h1>
+    <h1>Хабр и vc.ru для TimesFrame</h1>
     <p>Устройство читает <a href="./habr.json">habr.json</a>.</p>
     <pre>${JSON.stringify(payload, null, 2)}</pre>
   </body>
@@ -87,7 +108,7 @@ async function main() {
 `,
     "utf8"
   );
-  console.log(`Wrote ${titles.length} headlines to public/habr.json`);
+  console.log(`Wrote ${mixed.length} mixed headlines to public/habr.json`);
 }
 
 main().catch((error) => {
