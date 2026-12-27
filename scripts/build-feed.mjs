@@ -6,7 +6,6 @@ const HABR_FEED_URL = "https://habr.com/ru/rss/articles/?fl=ru";
 const VC_FEED_URL = "https://vc.ru/rss/all";
 const PER_SOURCE = 4;
 const MAX_HEADLINE_CHARS = 140;
-const SEPARATOR = "     ◆     ";
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
 function decodeXml(value) {
@@ -75,17 +74,13 @@ async function main() {
     fetchTitles(VC_FEED_URL, "vc.ru")
   ]);
   const mixed = interleave(habrTitles, vcTitles);
-  const ticker = mixed.map((item) => item.title).join(SEPARATOR);
 
   const payload = {
     AppName: "Хабр · vc.ru",
-    DispData: [
-      { AppTitle: "ticker", AppData: ticker },
-      ...mixed.map((item, index) => ({
-        AppTitle: `${item.source}-${index + 1}`,
-        AppData: item.title
-      }))
-    ]
+    DispData: mixed.map((item, index) => ({
+      AppTitle: `${item.source}-${index + 1}`,
+      AppData: item.title
+    }))
   };
 
   await mkdir(OUT_DIR, { recursive: true });

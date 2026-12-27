@@ -6,7 +6,7 @@
 
 `https://mkomissarov.github.io/habr-divoom-feed/habr.json`
 
-Заголовки чередуются: Хабр, vc.ru, Хабр, vc.ru. `DispData[0]` — общая бегущая строка, дальше идут отдельные заголовки.
+Заголовки чередуются: Хабр, vc.ru, Хабр, vc.ru. Каждый элемент `DispData` — отдельный заголовок, чтобы TimesFrame мог прокручивать их по очереди.
 
 Картинка строки с логотипом Хабра между новостями:
 
@@ -18,7 +18,8 @@
 {
   "AppName": "Хабр · vc.ru",
   "DispData": [
-    { "AppTitle": "ticker", "AppData": "Заголовок Хабра     ◆     Заголовок vc.ru" }
+    { "AppTitle": "habr-1", "AppData": "Заголовок Хабра" },
+    { "AppTitle": "vc-2", "AppData": "Заголовок vc.ru" }
   ]
 }
 ```

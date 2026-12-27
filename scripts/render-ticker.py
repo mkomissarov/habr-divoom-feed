@@ -44,12 +44,10 @@ def headlines_from_feed() -> list[str]:
     payload = json.loads(FEED_PATH.read_text(encoding="utf-8"))
     rows = payload.get("DispData") or []
     titles = []
-    for row in rows[1:]:
+    for row in rows:
         title = str(row.get("AppData") or "").strip()
         if title:
             titles.append(title)
-    if not titles and rows:
-        titles.append(str(rows[0].get("AppData") or "").strip())
     if not titles:
         raise SystemExit("habr.json contained no headlines")
     return titles
