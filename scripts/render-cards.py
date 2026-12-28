@@ -145,7 +145,7 @@ def headlines() -> list[tuple[str, str]]:
     for row in rows:
         title = str(row.get("AppData") or "").strip()
         app_title = str(row.get("AppTitle") or "").strip()
-        if app_title.startswith("meta-"):
+        if app_title.startswith("meta-") or app_title.startswith("chunk-"):
             continue
         if title and app_title:
             items.append((source_of(app_title), title))

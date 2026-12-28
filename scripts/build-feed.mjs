@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,22 +80,37 @@ function extractItemTitles(xml) {
   return titles;
 }
 
-async function fetchXml(url, label) {
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-      Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchXml(url, label, attempts = 3) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+          Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
+        }
+      });
+      if (!response.ok) {
+        throw new Error(`${label} RSS HTTP ${response.status}`);
+      }
+      const xml = await response.text();
+      if (/<html[\s>]/i.test(xml) && !/<rss[\s>]|<feed[\s>]/i.test(xml)) {
+        throw new Error(`${label} returned HTML instead of RSS`);
+      }
+      return xml;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        await sleep(1500 * attempt);
+      }
     }
-  });
-  if (!response.ok) {
-    throw new Error(`${label} RSS HTTP ${response.status}`);
   }
-  const xml = await response.text();
-  if (/<html[\s>]/i.test(xml) && !/<rss[\s>]|<feed[\s>]/i.test(xml)) {
-    throw new Error(`${label} returned HTML instead of RSS`);
-  }
-  return xml;
+  throw lastError;
 }
 
 async function fetchTitles(url, label) {
@@ -105,13 +121,47 @@ async function fetchTitles(url, label) {
   return titles;
 }
 
+function previousTitles(source) {
+  try {
+    const payload = JSON.parse(readFileSync(path.join(OUT_DIR, "habr.json"), "utf8"));
+    return (payload.DispData || [])
+      .filter((row) => String(row.AppTitle || "").startsWith(`${source}-`))
+      .map((row) => String(row.AppData || "").trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchTitlesOrPrevious(url, label, source) {
+  try {
+    return await fetchTitles(url, label);
+  } catch (error) {
+    const previous = previousTitles(source);
+    if (previous.length) {
+      console.error(`${label} unavailable, keeping previous titles: ${error.message}`);
+      return previous;
+    }
+    throw error;
+  }
+}
+
 async function fetchForbesTitles() {
   try {
     return await fetchTitles(FORBES_FEED_URL, "Forbes.ru");
   } catch (error) {
     console.error(`Forbes.ru RSS unavailable: ${error.message}`);
-    const titles = await fetchTitles(FORBES_FALLBACK_URL, "Forbes.ru fallback");
-    return titles.map((title) => title.replace(/\s+-\s+Forbes\.ru$/i, "").trim());
+    try {
+      const titles = await fetchTitles(FORBES_FALLBACK_URL, "Forbes.ru fallback");
+      return titles.map((title) => title.replace(/\s+-\s+Forbes\.ru$/i, "").trim());
+    } catch (fallbackError) {
+      const previous = previousTitles("forbes");
+      if (previous.length) {
+        console.error(`Forbes.ru fallback unavailable, keeping previous titles: ${fallbackError.message}`);
+        return previous;
+      }
+      throw fallbackError;
+    }
   }
 }
 
@@ -168,25 +218,117 @@ function interleave(groups) {
   return mixed;
 }
 
+const HEADLINE_CHUNK_BYTES = 128;
+const HEADLINE_CHUNKS = 3;
+
+function utf8Length(value) {
+  return Buffer.byteLength(value, "utf8");
+}
+
+function splitHeadline(text, maxBytes = HEADLINE_CHUNK_BYTES, maxChunks = HEADLINE_CHUNKS) {
+  const words = String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const chunks = [];
+  let current = "";
+
+  const pushCurrent = () => {
+    if (current) {
+      chunks.push(current);
+      current = "";
+    }
+  };
+
+  for (const word of words) {
+    const trial = current ? `${current} ${word}` : word;
+    if (utf8Length(trial) <= maxBytes) {
+      current = trial;
+      continue;
+    }
+    pushCurrent();
+    if (utf8Length(word) <= maxBytes) {
+      current = word;
+      continue;
+    }
+    let piece = "";
+    for (const char of word) {
+      if (piece && utf8Length(piece + char) > maxBytes) {
+        chunks.push(piece);
+        piece = char;
+      } else {
+        piece += char;
+      }
+    }
+    current = piece;
+  }
+  pushCurrent();
+
+  if (chunks.length > maxChunks) {
+    const kept = chunks.slice(0, maxChunks - 1);
+    let tail = chunks.slice(maxChunks - 1).join(" ");
+    while (tail && utf8Length(tail) > maxBytes) {
+      tail = tail.slice(0, -1);
+    }
+    kept.push(tail.trim());
+    return kept;
+  }
+
+  while (chunks.length < maxChunks) {
+    chunks.push("");
+  }
+  return chunks;
+}
+
+function rotationIndex(length, date = new Date()) {
+  if (!length) return 0;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Moscow",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const slot = Math.floor((Number(value.hour) * 60 + Number(value.minute)) / 15);
+  return slot % length;
+}
+
+function pickTitle(titles, date = new Date()) {
+  if (!titles.length) return "";
+  return titles[rotationIndex(titles.length, date)] || titles[0];
+}
+
 async function main() {
   const [habrTitles, vcTitles, forbesTitles, weather] = await Promise.all([
-    fetchTitles(HABR_FEED_URL, "Habr"),
-    fetchTitles(VC_FEED_URL, "vc.ru"),
+    fetchTitlesOrPrevious(HABR_FEED_URL, "Habr", "habr"),
+    fetchTitlesOrPrevious(VC_FEED_URL, "vc.ru", "vc"),
     fetchForbesTitles(),
     fetchWeatherRu()
   ]);
-  const mixed = interleave([
+  const groups = [
     { source: "habr", titles: habrTitles },
     { source: "vc", titles: vcTitles },
     { source: "forbes", titles: forbesTitles }
-  ]);
+  ];
+  const mixed = interleave(groups);
+  const now = new Date();
+  const selected = groups.map((group) => ({
+    source: group.source,
+    title: pickTitle(group.titles, now)
+  }));
 
   const payload = {
-    AppName: weekdayRu(),
+    AppName: weekdayRu(now),
     DispData: [
       { AppTitle: "meta-weather", AppData: weather.word },
       { AppTitle: "meta-humidity", AppData: "Влажность" },
-      { AppTitle: "meta-date", AppData: dateRu() },
+      { AppTitle: "meta-date", AppData: dateRu(now) },
+      ...selected.flatMap((item) =>
+        splitHeadline(item.title).map((chunk, index) => ({
+          AppTitle: `chunk-${item.source}-${index + 1}`,
+          AppData: chunk
+        }))
+      ),
       ...mixed.map((item, index) => ({
         AppTitle: `${item.source}-${index + 1}`,
         AppData: item.title
