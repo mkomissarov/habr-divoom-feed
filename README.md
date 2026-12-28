@@ -1,32 +1,20 @@
-# Хабр и vc.ru → TimesFrame
+# Хабр, vc.ru и Forbes → TimesFrame
 
-Публичный JSON для циферблата Divoom TimesFrame. Компьютер пользователя может быть выключен: GitHub Actions раз в 15 минут читает RSS Хабра и vc.ru и публикует ленту на GitHub Pages.
+Публичные карточки заголовков для циферблата Divoom TimesFrame. Компьютер пользователя может быть выключен: GitHub Actions раз в 15 минут читает RSS и публикует ленту на GitHub Pages.
 
-Адрес для устройства:
+Адрес картинки для устройства (не длиннее 51 байта):
+
+`https://mkomissarov.github.io/hd/n.gif`
+
+Исходная лента:
 
 `https://mkomissarov.github.io/habr-divoom-feed/habr.json`
 
-Заголовки чередуются: Хабр, vc.ru, Хабр, vc.ru. Каждый элемент `DispData` — отдельный заголовок, чтобы TimesFrame мог прокручивать их по очереди.
-
-Картинка строки с логотипом Хабра между новостями:
-
-`https://mkomissarov.github.io/habr-divoom-feed/t.jpg`
-
-Формат ответа совпадает с внешним запросом TimesFrame:
-
-```json
-{
-  "AppName": "Хабр · vc.ru",
-  "DispData": [
-    { "AppTitle": "habr-1", "AppData": "Заголовок Хабра" },
-    { "AppTitle": "vc-2", "AppData": "Заголовок vc.ru" }
-  ]
-}
-```
+Заголовки чередуются: Хабр, vc.ru, Forbes. Каждая карточка содержит логотип источника и полный текст заголовка без обрезки. TimesFrame показывает карточки как сменяющиеся кадры GIF, без бегущей строки.
 
 Локальная сборка:
 
 ```bash
 node scripts/build-feed.mjs
-python scripts/render-ticker.py
+python scripts/render-cards.py
 ```
