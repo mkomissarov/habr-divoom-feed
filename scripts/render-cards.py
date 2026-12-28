@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "public"
 FEED_PATH = PUBLIC / "habr.json"
 OUT_GIF = PUBLIC / "n.gif"
+OUT_WEBP = PUBLIC / "n.webp"
 PREVIEW_DIR = PUBLIC / "cards"
 
 WIDTH = 800
@@ -144,6 +145,8 @@ def headlines() -> list[tuple[str, str]]:
     for row in rows:
         title = str(row.get("AppData") or "").strip()
         app_title = str(row.get("AppTitle") or "").strip()
+        if app_title.startswith("meta-"):
+            continue
         if title and app_title:
             items.append((source_of(app_title), title))
     if not items:
@@ -170,7 +173,17 @@ def main() -> None:
         loop=0,
         optimize=False,
     )
+    frames[0].save(
+        OUT_WEBP,
+        save_all=True,
+        append_images=frames[1:],
+        duration=FRAME_MS,
+        loop=0,
+        quality=80,
+        method=4,
+    )
     print(f"Wrote {OUT_GIF} ({len(frames)} frames, {OUT_GIF.stat().st_size} bytes)")
+    print(f"Wrote {OUT_WEBP} ({len(frames)} frames, {OUT_WEBP.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

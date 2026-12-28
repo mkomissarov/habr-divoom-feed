@@ -9,6 +9,47 @@ const FORBES_FALLBACK_URL =
   "https://news.google.com/rss/search?q=site:forbes.ru&hl=ru&gl=RU&ceid=RU:ru";
 const PER_SOURCE = 4;
 const OUT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
+const WEATHER_LAT = process.env.WEATHER_LAT || "59.93863";
+const WEATHER_LON = process.env.WEATHER_LON || "30.31413";
+const WEEKDAYS_RU = [
+  "Воскресенье",
+  "Понедельник",
+  "Вторник",
+  "Среда",
+  "Четверг",
+  "Пятница",
+  "Суббота"
+];
+const WEATHER_RU = {
+  0: "Ясно",
+  1: "Малооблачно",
+  2: "Облачно",
+  3: "Пасмурно",
+  45: "Туман",
+  48: "Изморозь",
+  51: "Морось",
+  53: "Морось",
+  55: "Морось",
+  56: "Ледяная морось",
+  57: "Ледяная морось",
+  61: "Дождь",
+  63: "Дождь",
+  65: "Сильный дождь",
+  66: "Ледяной дождь",
+  67: "Ледяной дождь",
+  71: "Снег",
+  73: "Снег",
+  75: "Сильный снег",
+  77: "Снежные зёрна",
+  80: "Ливень",
+  81: "Ливень",
+  82: "Сильный ливень",
+  85: "Снегопад",
+  86: "Сильный снегопад",
+  95: "Гроза",
+  96: "Гроза с градом",
+  99: "Гроза с градом"
+};
 
 function decodeXml(value) {
   return value
@@ -74,6 +115,46 @@ async function fetchForbesTitles() {
   }
 }
 
+function dateRu(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.day}.${value.month}.${value.year}`;
+}
+
+function weekdayRu(date = new Date()) {
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Moscow",
+    weekday: "short"
+  }).format(date);
+  const index = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
+  return WEEKDAYS_RU[index] || "Понедельник";
+}
+
+async function fetchWeatherRu() {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${WEATHER_LAT}` +
+    `&longitude=${WEATHER_LON}&current=temperature_2m,relative_humidity_2m,weather_code` +
+    `&timezone=Europe%2FMoscow`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Open-Meteo HTTP ${response.status}`);
+  }
+  const payload = await response.json();
+  const current = payload.current || {};
+  const code = Number(current.weather_code);
+  return {
+    word: WEATHER_RU[code] || "Пасмурно",
+    humidity: Number.isFinite(Number(current.relative_humidity_2m))
+      ? Math.round(Number(current.relative_humidity_2m))
+      : null
+  };
+}
+
 function interleave(groups) {
   const mixed = [];
   const count = Math.max(...groups.map((group) => group.titles.length));
@@ -88,10 +169,11 @@ function interleave(groups) {
 }
 
 async function main() {
-  const [habrTitles, vcTitles, forbesTitles] = await Promise.all([
+  const [habrTitles, vcTitles, forbesTitles, weather] = await Promise.all([
     fetchTitles(HABR_FEED_URL, "Habr"),
     fetchTitles(VC_FEED_URL, "vc.ru"),
-    fetchForbesTitles()
+    fetchForbesTitles(),
+    fetchWeatherRu()
   ]);
   const mixed = interleave([
     { source: "habr", titles: habrTitles },
@@ -100,11 +182,16 @@ async function main() {
   ]);
 
   const payload = {
-    AppName: "Хабр · vc.ru · Forbes",
-    DispData: mixed.map((item, index) => ({
-      AppTitle: `${item.source}-${index + 1}`,
-      AppData: item.title
-    }))
+    AppName: weekdayRu(),
+    DispData: [
+      { AppTitle: "meta-weather", AppData: weather.word },
+      { AppTitle: "meta-humidity", AppData: "Влажность" },
+      { AppTitle: "meta-date", AppData: dateRu() },
+      ...mixed.map((item, index) => ({
+        AppTitle: `${item.source}-${index + 1}`,
+        AppData: item.title
+      }))
+    ]
   };
 
   await mkdir(OUT_DIR, { recursive: true });
@@ -128,6 +215,7 @@ async function main() {
     "utf8"
   );
   console.log(`Wrote ${mixed.length} mixed headlines to public/habr.json`);
+  console.log(`Weekday: ${payload.AppName}; date: ${dateRu()}; weather: ${weather.word}`);
 }
 
 main().catch((error) => {
